@@ -26,9 +26,10 @@ Die App läuft im Personal-Tier: höchstens 5 Spotify-Konten können sich anmeld
 
 ```bash
 npm install
-cp .env.example .env.local      # dann die Client ID in .env.local eintragen
 npm run dev
 ```
+
+Die Client ID der App „Intro-Trainer“ steht schon in `.env`. Nimmst du eine eigene Spotify-App, trag deren ID in `.env.local` ein (siehe `.env.example`).
 
 Öffne **http://127.0.0.1:5173/**. Nicht `localhost`, das akzeptiert Spotify nicht als Weiterleitung.
 
@@ -38,9 +39,8 @@ Der Handy-Browser braucht eine HTTPS-Adresse. Am einfachsten über GitHub Pages:
 
 1. Neues GitHub-Repo anlegen (z. B. `intro-trainer`) und den Code auf `main` pushen.
 2. Im Repo: **Settings › Pages › Source: GitHub Actions**.
-3. **Settings › Secrets and variables › Actions › Variables**: neue Variable `SPOTIFY_CLIENT_ID` mit deiner Client ID.
-4. Nach dem Push baut der Workflow die App. Die Adresse steht danach unter **Actions** bzw. **Settings › Pages**.
-5. Diese Adresse (mit `/` am Ende) im Spotify-Dashboard als weitere Redirect URI eintragen.
+3. Nach dem Push baut der Workflow die App. Die Adresse steht danach unter **Actions** bzw. **Settings › Pages**.
+4. Diese Adresse (mit `/` am Ende) muss im Spotify-Dashboard als Redirect URI stehen. Für `https://cryptocryxx.github.io/intro-trainer/` ist das schon erledigt.
 
 Tipp fürs iPhone: Erst im normalen Safari-Tab benutzen. Als Web-App auf dem Home-Bildschirm hat iOS einen eigenen Speicher, dort musst du dich noch mal anmelden.
 
