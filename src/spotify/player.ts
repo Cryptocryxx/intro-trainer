@@ -1,6 +1,6 @@
 import { PLAYER_NAME } from '../config';
 import { getAccessToken } from './auth';
-import { ApiError, getDevices, pauseOn, playOn, resumeOn, seekOn, transferTo } from './api';
+import { ApiError, getDevices, getPlaybackState, pauseOn, playActive, playOn, resumeOn, seekOn, transferTo } from './api';
 
 export type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error';
 export type PlayerSnapshot = { status: PlayerStatus; positionMs: number; limitMs: number; error?: string };
@@ -368,24 +368,38 @@ export class ConnectPlayer extends IntroPlayer {
     this.label = name;
   }
 
-  /** Bei „Gerät nicht gefunden“: Gerät per Name neu suchen (die ID kann sich ändern), aufwecken, noch mal. */
-  private async withDevice(fn: (id: string) => Promise<void>): Promise<void> {
+  /**
+   * Bei „Gerät nicht gefunden“: Gerät neu suchen (die ID kann sich ändern), zuerst über
+   * das aktive Gerät, dann über die Liste. Klappt beides nicht, ohne Geräte-ID abspielen.
+   */
+  private async withDevice(fn: (id: string) => Promise<void>, fallback?: () => Promise<void>): Promise<void> {
     try {
       await fn(this.deviceId);
     } catch (e) {
       if (!isDeviceGone(e)) throw e;
-      const devices = await getDevices().catch(() => []);
-      const match = devices.find((d) => d.id && d.name === this.label) ?? devices.find((d) => d.id && d.is_active);
-      if (!match?.id) throw e;
-      this.deviceId = match.id;
-      await transferTo(match.id).catch(() => undefined);
-      await sleep(800);
-      await fn(match.id);
+      const active = await getPlaybackState().catch(() => null);
+      const devices = active ? [] : await getDevices().catch(() => []);
+      const match =
+        (active?.device.id && active.device.name !== 'Intro-Trainer' ? active.device : null) ??
+        devices.find((d) => d.id && d.name === this.label) ??
+        devices.find((d) => d.id && d.is_active);
+      if (match?.id) {
+        this.deviceId = match.id;
+        await transferTo(match.id).catch(() => undefined);
+        await sleep(800);
+        await fn(match.id);
+        return;
+      }
+      if (fallback) {
+        await fallback();
+        return;
+      }
+      throw e;
     }
   }
 
   protected async doPlay(uri: string): Promise<void> {
-    await this.withDevice((id) => playOn(id, uri, 0));
+    await this.withDevice((id) => playOn(id, uri, 0), () => playActive(uri, 0));
     this.markPlaying(0);
   }
   protected async doPause(): Promise<void> {
@@ -393,17 +407,23 @@ export class ConnectPlayer extends IntroPlayer {
   }
   protected async doResume(positionMs: number): Promise<void> {
     const uri = this.currentUri;
-    await this.withDevice((id) => (uri ? playOn(id, uri, Math.round(positionMs)) : resumeOn(id)));
+    await this.withDevice(
+      (id) => (uri ? playOn(id, uri, Math.round(positionMs)) : resumeOn(id)),
+      uri ? () => playActive(uri, Math.round(positionMs)) : undefined,
+    );
   }
   protected async doSeekStart(): Promise<void> {
     const uri = this.currentUri;
-    await this.withDevice(async (id) => {
-      if (uri) await playOn(id, uri, 0);
-      else {
-        await seekOn(id, 0);
-        await resumeOn(id);
-      }
-    });
+    await this.withDevice(
+      async (id) => {
+        if (uri) await playOn(id, uri, 0);
+        else {
+          await seekOn(id, 0);
+          await resumeOn(id);
+        }
+      },
+      uri ? () => playActive(uri, 0) : undefined,
+    );
   }
 }
 

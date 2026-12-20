@@ -117,6 +117,17 @@ export async function getDevices(): Promise<Device[]> {
   return r?.devices ?? [];
 }
 
+/** Was gerade läuft und wo. Spotify kennt das aktive Gerät hier oft, auch wenn die Geräteliste leer ist. */
+export async function getPlaybackState(): Promise<{ device: Device; is_playing: boolean } | null> {
+  const r = await call<{ device: Device; is_playing: boolean } | undefined>('/me/player');
+  return r?.device ? r : null;
+}
+
+/** Spielt auf dem gerade aktiven Gerät ab, ohne Geräte-ID. */
+export async function playActive(uri: string, positionMs = 0): Promise<void> {
+  await call('/me/player/play', { method: 'PUT', body: JSON.stringify({ uris: [uri], position_ms: positionMs }) });
+}
+
 export async function playOn(deviceId: string, uri: string, positionMs = 0): Promise<void> {
   await call(`/me/player/play?device_id=${encodeURIComponent(deviceId)}`, {
     method: 'PUT',
