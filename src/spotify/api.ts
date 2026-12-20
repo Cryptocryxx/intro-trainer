@@ -124,6 +124,11 @@ export async function playOn(deviceId: string, uri: string, positionMs = 0): Pro
   });
 }
 
+/** Macht ein Gerät bei Spotify zum aktiven Gerät (ohne abzuspielen). */
+export async function transferTo(deviceId: string): Promise<void> {
+  await call('/me/player', { method: 'PUT', body: JSON.stringify({ device_ids: [deviceId], play: false }) });
+}
+
 export async function pauseOn(deviceId: string): Promise<void> {
   try {
     await call(`/me/player/pause?device_id=${encodeURIComponent(deviceId)}`, { method: 'PUT' });

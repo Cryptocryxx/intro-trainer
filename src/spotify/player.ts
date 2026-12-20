@@ -1,6 +1,6 @@
 import { PLAYER_NAME } from '../config';
 import { getAccessToken } from './auth';
-import { pauseOn, playOn, resumeOn, seekOn } from './api';
+import { ApiError, getDevices, pauseOn, playOn, resumeOn, seekOn, transferTo } from './api';
 
 export type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error';
 export type PlayerSnapshot = { status: PlayerStatus; positionMs: number; limitMs: number; error?: string };
@@ -27,6 +27,19 @@ export abstract class IntroPlayer {
   protected abstract doPause(): Promise<void>;
   protected abstract doResume(positionMs: number): Promise<void>;
   protected abstract doSeekStart(): Promise<void>;
+
+  /** Verständliche Meldung, mit Spotifys Originaltext in Klammern zum Nachschauen. */
+  protected friendly(e: unknown): string {
+    const detail = e instanceof ApiError ? ` (Spotify: ${e.status} ${e.message})` : '';
+    if (isDeviceGone(e) || /NO_ACTIVE_DEVICE|device not found/i.test(String((e as Error)?.message))) {
+      return this.kind === 'browser'
+        ? `Spotify findet den Browser-Player nicht. Lade die Seite neu oder nimm die Spotify-App.${detail}`
+        : `Die Spotify-App antwortet nicht. Öffne sie kurz, starte und pausiere einen Song, dann hier noch mal Play.${detail}`;
+    }
+    if (/PREMIUM_REQUIRED/i.test(String((e as Error)?.message))) return `Zum Abspielen brauchst du Spotify Premium.${detail}`;
+    const msg = e instanceof Error ? e.message : String(e);
+    return msg || 'Abspielen hat nicht geklappt.';
+  }
 
   /** Muss im Klick-Handler aufgerufen werden (Handy-Browser brauchen eine Nutzeraktion). */
   activate(): void {}
@@ -101,13 +114,13 @@ export abstract class IntroPlayer {
     try {
       await this.doPlay(uri);
     } catch (e) {
-      this.set({ status: 'error', error: friendly(e) });
+      this.set({ status: 'error', error: this.friendly(e) });
     }
   }
 
   async pause(): Promise<void> {
     this.markPaused(this.currentPos());
-    await this.doPause().catch((e) => this.set({ error: friendly(e) }));
+    await this.doPause().catch((e) => this.set({ error: this.friendly(e) }));
   }
 
   async resume(): Promise<void> {
@@ -117,7 +130,7 @@ export abstract class IntroPlayer {
       await this.doResume(pos);
       this.markPlaying(pos);
     } catch (e) {
-      this.set({ status: 'error', error: friendly(e) });
+      this.set({ status: 'error', error: this.friendly(e) });
     }
   }
 
@@ -126,7 +139,7 @@ export abstract class IntroPlayer {
       await this.doSeekStart();
       this.markPlaying(0);
     } catch (e) {
-      this.set({ status: 'error', error: friendly(e) });
+      this.set({ status: 'error', error: this.friendly(e) });
     }
   }
 
@@ -138,7 +151,7 @@ export abstract class IntroPlayer {
         await this.doResume(pos);
         this.markPlaying(pos);
       } catch (e) {
-        this.set({ status: 'error', error: friendly(e) });
+        this.set({ status: 'error', error: this.friendly(e) });
       }
     }
   }
@@ -149,12 +162,11 @@ export abstract class IntroPlayer {
   }
 }
 
-function friendly(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e);
-  if (/NO_ACTIVE_DEVICE|Device not found|not found/i.test(msg))
-    return 'Das Abspielgerät antwortet nicht. Öffne kurz die Spotify-App und tipp dann noch mal auf Play.';
-  if (/PREMIUM_REQUIRED/i.test(msg)) return 'Zum Abspielen brauchst du Spotify Premium.';
-  return msg || 'Abspielen hat nicht geklappt.';
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Spotify meldet „Gerät nicht gefunden“ als 404, manchmal auch als 502. */
+function isDeviceGone(e: unknown): boolean {
+  return e instanceof ApiError && (e.status === 404 || e.status === 502);
 }
 
 /* ---------- Im Browser: Spotify Web Playback SDK ---------- */
@@ -296,7 +308,7 @@ export class BrowserPlayer extends IntroPlayer {
   protected async doPlay(uri: string): Promise<void> {
     if (!this.deviceId) throw new Error('Der Browser-Player ist nicht verbunden. Lade die Seite neu.');
     this.pendingUri = uri;
-    await playOn(this.deviceId, uri, 0);
+    await this.playHere(uri, 0);
     // Kommt kein Abspiel-Signal (z. B. Autoplay blockiert), Play-Knopf wieder anbieten
     window.setTimeout(() => {
       if (this.snap.status === 'loading' && this.pendingUri === uri) {
@@ -312,14 +324,30 @@ export class BrowserPlayer extends IntroPlayer {
       if (this.deviceId) await pauseOn(this.deviceId);
     }
   }
+  /**
+   * Spielt im Browser ab. Kennt Spotify das frische Browser-Gerät noch nicht (404),
+   * erst die Wiedergabe dorthin übergeben und nach kurzer Pause noch einmal versuchen.
+   */
+  private async playHere(uri: string, positionMs: number): Promise<void> {
+    const id = this.deviceId;
+    if (!id) throw new Error('Der Browser-Player ist nicht verbunden. Lade die Seite neu.');
+    try {
+      await playOn(id, uri, positionMs);
+    } catch (e) {
+      if (!isDeviceGone(e)) throw e;
+      await transferTo(id).catch(() => undefined);
+      await sleep(1000);
+      await playOn(id, uri, positionMs);
+    }
+  }
   // Fortsetzen und Neustart über die Web API: player.resume() klappt in Safari oft nicht
   protected async doResume(positionMs: number): Promise<void> {
-    if (!this.deviceId || !this.currentUri) throw new Error('Der Browser-Player ist nicht verbunden. Lade die Seite neu.');
-    await playOn(this.deviceId, this.currentUri, Math.round(positionMs));
+    if (!this.currentUri) throw new Error('Kein Song geladen.');
+    await this.playHere(this.currentUri, Math.round(positionMs));
   }
   protected async doSeekStart(): Promise<void> {
-    if (!this.deviceId || !this.currentUri) throw new Error('Der Browser-Player ist nicht verbunden. Lade die Seite neu.');
-    await playOn(this.deviceId, this.currentUri, 0);
+    if (!this.currentUri) throw new Error('Kein Song geladen.');
+    await this.playHere(this.currentUri, 0);
   }
   dispose(): void {
     super.dispose();
@@ -340,22 +368,42 @@ export class ConnectPlayer extends IntroPlayer {
     this.label = name;
   }
 
+  /** Bei „Gerät nicht gefunden“: Gerät per Name neu suchen (die ID kann sich ändern), aufwecken, noch mal. */
+  private async withDevice(fn: (id: string) => Promise<void>): Promise<void> {
+    try {
+      await fn(this.deviceId);
+    } catch (e) {
+      if (!isDeviceGone(e)) throw e;
+      const devices = await getDevices().catch(() => []);
+      const match = devices.find((d) => d.id && d.name === this.label) ?? devices.find((d) => d.id && d.is_active);
+      if (!match?.id) throw e;
+      this.deviceId = match.id;
+      await transferTo(match.id).catch(() => undefined);
+      await sleep(800);
+      await fn(match.id);
+    }
+  }
+
   protected async doPlay(uri: string): Promise<void> {
-    await playOn(this.deviceId, uri, 0);
+    await this.withDevice((id) => playOn(id, uri, 0));
     this.markPlaying(0);
   }
   protected async doPause(): Promise<void> {
     await pauseOn(this.deviceId);
   }
-  protected async doResume(): Promise<void> {
-    await resumeOn(this.deviceId);
+  protected async doResume(positionMs: number): Promise<void> {
+    const uri = this.currentUri;
+    await this.withDevice((id) => (uri ? playOn(id, uri, Math.round(positionMs)) : resumeOn(id)));
   }
   protected async doSeekStart(): Promise<void> {
-    if (this.currentUri) await playOn(this.deviceId, this.currentUri, 0);
-    else {
-      await seekOn(this.deviceId, 0);
-      await resumeOn(this.deviceId);
-    }
+    const uri = this.currentUri;
+    await this.withDevice(async (id) => {
+      if (uri) await playOn(id, uri, 0);
+      else {
+        await seekOn(id, 0);
+        await resumeOn(id);
+      }
+    });
   }
 }
 
