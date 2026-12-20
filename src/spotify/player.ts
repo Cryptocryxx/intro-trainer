@@ -18,9 +18,14 @@ export abstract class IntroPlayer {
   protected anchorAt = 0;
   private stopping = false;
 
+  /** URI des Songs, der gerade dran ist */
+  protected currentUri: string | null = null;
+  /** Wie oft der letzte Song gestartet wurde, ohne dass er lief */
+  silentStarts = 0;
+
   protected abstract doPlay(uri: string): Promise<void>;
   protected abstract doPause(): Promise<void>;
-  protected abstract doResume(): Promise<void>;
+  protected abstract doResume(positionMs: number): Promise<void>;
   protected abstract doSeekStart(): Promise<void>;
 
   /** Muss im Klick-Handler aufgerufen werden (Handy-Browser brauchen eine Nutzeraktion). */
@@ -51,6 +56,7 @@ export abstract class IntroPlayer {
   }
 
   protected markPlaying(positionMs: number): void {
+    this.silentStarts = 0;
     this.anchorPos = positionMs;
     this.anchorAt = performance.now();
     this.set({ status: 'playing', positionMs });
@@ -88,6 +94,8 @@ export abstract class IntroPlayer {
 
   async play(uri: string, limitMs: number): Promise<void> {
     this.stopTimer();
+    if (uri !== this.currentUri) this.silentStarts = 0;
+    this.currentUri = uri;
     this.anchorPos = 0;
     this.set({ status: 'loading', positionMs: 0, limitMs, error: undefined });
     try {
@@ -106,7 +114,7 @@ export abstract class IntroPlayer {
     if (this.snap.status === 'ended' && this.currentPos() >= this.snap.limitMs) return;
     const pos = this.currentPos();
     try {
-      await this.doResume();
+      await this.doResume(pos);
       this.markPlaying(pos);
     } catch (e) {
       this.set({ status: 'error', error: friendly(e) });
@@ -127,7 +135,7 @@ export abstract class IntroPlayer {
     this.set({ limitMs: this.snap.limitMs + ms });
     if (this.snap.status === 'ended' || this.snap.status === 'paused') {
       try {
-        await this.doResume();
+        await this.doResume(pos);
         this.markPlaying(pos);
       } catch (e) {
         this.set({ status: 'error', error: friendly(e) });
@@ -143,7 +151,8 @@ export abstract class IntroPlayer {
 
 function friendly(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
-  if (/NO_ACTIVE_DEVICE|Device not found/i.test(msg)) return 'Das Abspielgerät ist nicht mehr erreichbar.';
+  if (/NO_ACTIVE_DEVICE|Device not found|not found/i.test(msg))
+    return 'Das Abspielgerät antwortet nicht. Öffne kurz die Spotify-App und tipp dann noch mal auf Play.';
   if (/PREMIUM_REQUIRED/i.test(msg)) return 'Zum Abspielen brauchst du Spotify Premium.';
   return msg || 'Abspielen hat nicht geklappt.';
 }
@@ -168,6 +177,10 @@ declare global {
 }
 
 let sdkLoading: Promise<void> | null = null;
+/** Lädt das SDK schon beim Start, damit der Player später direkt im Klick verbunden werden kann. */
+export function preloadSdk(): void {
+  loadSdk().catch(() => undefined);
+}
 function loadSdk(): Promise<void> {
   if (window.Spotify) return Promise.resolve();
   sdkLoading ??= new Promise((resolve, reject) => {
@@ -199,17 +212,23 @@ export class BrowserPlayer extends IntroPlayer {
   private deviceId: string | null = null;
   private pendingUri: string | null = null;
 
-  /** Verbindet den Player. Wirft, wenn der Browser nicht mitspielt. */
-  static async create(timeoutMs = 12_000): Promise<BrowserPlayer> {
-    await loadSdk();
+  /**
+   * Verbindet den Player. Im Klick-Handler aufrufen: Safari auf dem iPhone lässt
+   * Ton nur zu, wenn connect() direkt aus einer Nutzeraktion kommt.
+   */
+  static start(timeoutMs = 12_000): Promise<BrowserPlayer> {
     const p = new BrowserPlayer();
-    try {
-      await p.connect(timeoutMs);
-    } catch (e) {
-      p.dispose();
-      throw e;
-    }
-    return p;
+    const go = () =>
+      p.connect(timeoutMs).then(
+        () => p,
+        (e) => {
+          p.dispose();
+          throw e;
+        },
+      );
+    // SDK schon da: synchron verbinden, damit die Nutzeraktion noch gilt
+    if (window.Spotify) return go();
+    return loadSdk().then(go);
   }
 
   private connect(timeoutMs: number): Promise<void> {
@@ -280,18 +299,27 @@ export class BrowserPlayer extends IntroPlayer {
     await playOn(this.deviceId, uri, 0);
     // Kommt kein Abspiel-Signal (z. B. Autoplay blockiert), Play-Knopf wieder anbieten
     window.setTimeout(() => {
-      if (this.snap.status === 'loading' && this.pendingUri === uri) this.markPaused(0, 'idle');
+      if (this.snap.status === 'loading' && this.pendingUri === uri) {
+        this.silentStarts++;
+        this.markPaused(0, 'idle');
+      }
     }, 6000);
   }
   protected async doPause(): Promise<void> {
-    await this.player?.pause();
+    try {
+      await this.player?.pause();
+    } catch {
+      if (this.deviceId) await pauseOn(this.deviceId);
+    }
   }
-  protected async doResume(): Promise<void> {
-    await this.player?.resume();
+  // Fortsetzen und Neustart über die Web API: player.resume() klappt in Safari oft nicht
+  protected async doResume(positionMs: number): Promise<void> {
+    if (!this.deviceId || !this.currentUri) throw new Error('Der Browser-Player ist nicht verbunden. Lade die Seite neu.');
+    await playOn(this.deviceId, this.currentUri, Math.round(positionMs));
   }
   protected async doSeekStart(): Promise<void> {
-    await this.player?.seek(0);
-    await this.player?.resume();
+    if (!this.deviceId || !this.currentUri) throw new Error('Der Browser-Player ist nicht verbunden. Lade die Seite neu.');
+    await playOn(this.deviceId, this.currentUri, 0);
   }
   dispose(): void {
     super.dispose();
@@ -323,8 +351,11 @@ export class ConnectPlayer extends IntroPlayer {
     await resumeOn(this.deviceId);
   }
   protected async doSeekStart(): Promise<void> {
-    await seekOn(this.deviceId, 0);
-    await resumeOn(this.deviceId);
+    if (this.currentUri) await playOn(this.deviceId, this.currentUri, 0);
+    else {
+      await seekOn(this.deviceId, 0);
+      await resumeOn(this.deviceId);
+    }
   }
 }
 

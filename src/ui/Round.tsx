@@ -14,6 +14,7 @@ type Props = {
   defaultYear: number;
   scoreBefore: number;
   onCorrectYear: (cardId: string, year: number) => void;
+  onPickDevice: () => void;
   onFinish: (results: RoundResult[]) => void;
   onQuit: (results: RoundResult[]) => void;
 };
@@ -148,7 +149,20 @@ export function Round(p: Props) {
           <button className="btn-outline" onClick={() => { p.player.activate(); p.player.extend(10_000); }}>+10 Sek.</button>
         </div>
         {snap.status === 'error' ? (
-          <p role="alert" className="small center" style={{ marginTop: 10, color: 'var(--papier)', fontWeight: 600 }}>{snap.error}</p>
+          <div role="alert" className="banner" style={{ marginTop: 12 }}>
+            <span>{snap.error}</span>
+            <div className="btn-row">
+              {p.player.kind === 'connect' ? <a className="btn-link-dark" href="spotify:">Spotify öffnen</a> : null}
+              <button onClick={p.onPickDevice}>{p.player.kind === 'browser' ? 'Spotify-App nehmen' : 'Anderes Gerät'}</button>
+            </div>
+          </div>
+        ) : p.player.kind === 'browser' && p.player.silentStarts >= 2 && snap.status !== 'playing' ? (
+          <div role="status" className="banner" style={{ marginTop: 12 }}>
+            <span><strong>Kein Ton?</strong> Manche Handy-Browser spielen Spotify nicht ab. Dann nimm die Spotify-App zum Abspielen.</span>
+            <div className="btn-row">
+              <button onClick={p.onPickDevice}>Spotify-App nehmen</button>
+            </div>
+          </div>
         ) : null}
 
         <div style={{ marginTop: 24 }}>

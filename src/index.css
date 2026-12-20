@@ -88,6 +88,10 @@ h1, h2, p { margin: 0; }
 }
 .banner strong { font-weight: 800; }
 .banner .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.banner .btn-link-dark {
+  min-height: 44px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 12px;
+  background: var(--tinte); color: var(--papier); font-weight: 700; text-decoration: none;
+}
 .banner button { min-height: 44px; border-radius: 12px; border: 2px solid var(--tinte); background: transparent; color: var(--tinte); font-weight: 700; padding: 0 12px; }
 
 .label { font-size: 15px; font-weight: 600; color: var(--dunst); }

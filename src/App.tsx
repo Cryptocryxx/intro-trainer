@@ -8,7 +8,7 @@ import { findOriginalYear } from './lib/musicbrainz';
 import { AuthRequired, handleRedirect, isLoggedIn, login, logout } from './spotify/auth';
 import { ApiError, loadDeck } from './spotify/api';
 import type { Device } from './spotify/api';
-import { BrowserPlayer, ConnectPlayer, DemoPlayer } from './spotify/player';
+import { BrowserPlayer, ConnectPlayer, DemoPlayer, preloadSdk } from './spotify/player';
 import type { IntroPlayer } from './spotify/player';
 import { demoDeck, DEMO_ORIGINAL_YEARS } from './demo';
 import { Home } from './ui/Home';
@@ -152,36 +152,41 @@ export default function App() {
   }, [deck?.playlistId, deck?.loadedAt, screen === 'login']);
 
   /* ---------- Player ---------- */
-  const connectPlayer = useCallback(
-    async (device: SavedDevice) => {
-      setPlayer((p) => {
-        p?.dispose();
-        return null;
-      });
-      setPlayerError(null);
-      if (demo) {
-        setPlayer(new DemoPlayer());
-        return;
-      }
-      if (device) {
-        setPlayer(new ConnectPlayer(device.id, device.name));
-        return;
-      }
-      setConnecting(true);
-      try {
-        setPlayer(await BrowserPlayer.create());
-      } catch (e) {
+  const dropPlayer = () =>
+    setPlayer((p) => {
+      p?.dispose();
+      return null;
+    });
+
+  /**
+   * Verbindet den Browser-Player. Muss direkt aus einem Klick kommen,
+   * sonst lässt Safari auf dem iPhone keinen Ton zu.
+   */
+  const connectBrowser = useCallback((): Promise<IntroPlayer | null> => {
+    dropPlayer();
+    setPlayerError(null);
+    setConnecting(true);
+    return BrowserPlayer.start()
+      .then((p) => {
+        setPlayer(p);
+        return p as IntroPlayer;
+      })
+      .catch((e) => {
         setPlayerError(handleError(e));
-      } finally {
-        setConnecting(false);
-      }
-    },
-    [handleError],
-  );
+        return null;
+      })
+      .finally(() => setConnecting(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handleError]);
 
   const loggedIn = screen !== 'boot' && screen !== 'login';
   useEffect(() => {
-    if (loggedIn && !player && !connecting && !playerError) connectPlayer(savedDevice);
+    if (!loggedIn) return;
+    if (demo) setPlayer((p) => p ?? new DemoPlayer());
+    else {
+      preloadSdk();
+      if (savedDevice) setPlayer((p) => p ?? new ConnectPlayer(savedDevice.id, savedDevice.name));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loggedIn]);
 
@@ -192,14 +197,26 @@ export default function App() {
   const weakest = useMemo(() => weakestDecade(stats), [stats]);
   const defaultYear = useMemo(() => median(cards.map(yearOf)), [cards, yearOf]);
 
-  const startRound = () => {
-    if (!player) return;
-    player.activate(); // im Klick: Handy-Browser erlauben danach Ton
+  const beginRound = (p: IntroPlayer) => {
+    p.activate(); // im Klick: Handy-Browser erlauben danach Ton
     const ids = pickRound(cards, progress, stats, yearOf, ROUND_SIZE, Date.now());
     if (!ids.length) return;
     setRoundIds(ids);
     setRoundKey((k) => k + 1);
     setScreen('round');
+  };
+
+  const startRound = () => {
+    if (player) return beginRound(player);
+    if (connecting) return;
+    // Erster Start: Browser-Player im Klick verbinden, danach geht die Runde los
+    connectBrowser().then((p) => {
+      if (p) beginRound(p);
+      else {
+        setReturnTo('home');
+        setScreen('devices');
+      }
+    });
   };
 
   const applyResults = (rs: RoundResult[]) => {
@@ -299,15 +316,19 @@ export default function App() {
       <DevicePicker
         browserError={playerError}
         onBack={() => setScreen(returnTo)}
+        connecting={connecting}
         onUseBrowser={() => {
           setSavedDevice(null);
-          connectPlayer(null);
-          setScreen(returnTo);
+          connectBrowser().then((p) => {
+            if (p) setScreen(returnTo);
+          });
         }}
         onPick={(d: Device) => {
           const sd = { id: d.id as string, name: d.name };
           setSavedDevice(sd);
-          connectPlayer(sd);
+          dropPlayer();
+          setPlayerError(null);
+          setPlayer(new ConnectPlayer(sd.id, sd.name));
           setScreen(returnTo);
         }}
       />
@@ -318,7 +339,7 @@ export default function App() {
     return (
       <Settings
         introSeconds={settings.introSeconds}
-        playerLabel={player ? player.label : connecting ? 'verbindet …' : 'nicht verbunden'}
+        playerLabel={player ? player.label : connecting ? 'verbindet …' : 'dieser Browser (startet mit der ersten Runde)'}
         demo={demo}
         onIntro={(s) => setSettings({ ...settings, introSeconds: s })}
         onPickDevice={() => {
@@ -350,6 +371,10 @@ export default function App() {
         defaultYear={defaultYear}
         scoreBefore={0}
         onCorrectYear={setYear}
+        onPickDevice={() => {
+          setReturnTo('home');
+          setScreen('devices');
+        }}
         onFinish={(rs) => {
           applyResults(rs);
           setResults(rs);
@@ -372,8 +397,8 @@ export default function App() {
     <div className="banner" role="alert">
       <span><strong>Im Browser spielt Spotify gerade nicht ab.</strong> {playerError}</span>
       <div className="btn-row">
-        <button onClick={() => { setReturnTo('home'); setScreen('devices'); }}>Gerät wählen</button>
-        <button onClick={() => connectPlayer(null)}>Neu versuchen</button>
+        <button onClick={() => { setReturnTo('home'); setScreen('devices'); }}>Spotify-App nehmen</button>
+        <button onClick={() => connectBrowser()}>Neu versuchen</button>
       </div>
     </div>
   ) : connecting ? (
@@ -394,7 +419,7 @@ export default function App() {
       onSettings={() => setScreen('settings')}
       onImport={() => setScreen('import')}
       demo={demo}
-      startDisabled={!player}
+      startDisabled={connecting}
     />
   );
 }

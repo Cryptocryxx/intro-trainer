@@ -5,6 +5,7 @@ import { IconBack } from './icons';
 
 type Props = {
   browserError: string | null;
+  connecting: boolean;
   onUseBrowser: () => void;
   onPick: (d: Device) => void;
   onBack: () => void;
@@ -47,16 +48,22 @@ export function DevicePicker(p: Props) {
 
       <section className="stack" style={{ gap: 10 }}>
         <h2 className="label">Diesen Browser</h2>
-        <button className="btn-outline" style={{ alignSelf: 'flex-start' }} onClick={p.onUseBrowser}>
-          Im Browser abspielen{p.browserError ? ' (neu versuchen)' : ''}
+        <button className="btn-outline" style={{ alignSelf: 'flex-start' }} onClick={p.onUseBrowser} disabled={p.connecting}>
+          {p.connecting ? 'Verbindet …' : `Im Browser abspielen${p.browserError ? ' (neu versuchen)' : ''}`}
         </button>
       </section>
 
       <section className="stack" style={{ gap: 10 }}>
         <h2 className="label">Oder ein Gerät mit der Spotify-App</h2>
-        <p className="muted small">
-          Öffne Spotify auf dem Handy oder Computer und spiel kurz irgendwas ab, damit das Gerät hier auftaucht. Achtung: Die Spotify-App zeigt den laufenden Song an. Nicht hinschauen.
-        </p>
+        <ol className="small" style={{ margin: 0, paddingLeft: 20, lineHeight: 1.5 }}>
+          <li>Spotify-App öffnen und kurz irgendeinen Song starten und wieder pausieren.</li>
+          <li>Zurück hierher wechseln und „Geräte neu suchen“ tippen.</li>
+          <li>Dein Gerät auswählen.</li>
+        </ol>
+        <p className="muted small">Die Spotify-App zeigt den laufenden Song an, also nicht hinschauen. Schläft die App nach längerer Pause ein, öffne sie kurz wieder.</p>
+        <a className="btn-paper" href="spotify:" style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+          Spotify-App öffnen
+        </a>
         {error ? <p role="alert" className="small" style={{ fontWeight: 600 }}>{error}</p> : null}
         <ul className="stack" style={{ listStyle: 'none', margin: 0, padding: 0, gap: 8 }}>
           {usable.map((d) => (
