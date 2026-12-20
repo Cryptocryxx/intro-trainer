@@ -1,0 +1,343 @@
+import { PLAYER_NAME } from '../config';
+import { getAccessToken } from './auth';
+import { pauseOn, playOn, resumeOn, seekOn } from './api';
+
+export type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error';
+export type PlayerSnapshot = { status: PlayerStatus; positionMs: number; limitMs: number; error?: string };
+
+/** Gemeinsame Logik: Uhr, Intro-Länge, automatisches Stoppen. */
+export abstract class IntroPlayer {
+  abstract readonly kind: 'browser' | 'connect' | 'demo';
+  abstract readonly label: string;
+
+  protected snap: PlayerSnapshot = { status: 'idle', positionMs: 0, limitMs: 10_000 };
+  private listeners = new Set<(s: PlayerSnapshot) => void>();
+  private timer: number | null = null;
+  /** Position zum Zeitpunkt anchorAt; läuft weiter, solange status === 'playing' */
+  protected anchorPos = 0;
+  protected anchorAt = 0;
+  private stopping = false;
+
+  protected abstract doPlay(uri: string): Promise<void>;
+  protected abstract doPause(): Promise<void>;
+  protected abstract doResume(): Promise<void>;
+  protected abstract doSeekStart(): Promise<void>;
+
+  /** Muss im Klick-Handler aufgerufen werden (Handy-Browser brauchen eine Nutzeraktion). */
+  activate(): void {}
+  dispose(): void {
+    this.stopTimer();
+    this.listeners.clear();
+  }
+
+  get state(): PlayerSnapshot {
+    return this.snap;
+  }
+
+  subscribe(cb: (s: PlayerSnapshot) => void): () => void {
+    this.listeners.add(cb);
+    cb(this.snap);
+    return () => this.listeners.delete(cb);
+  }
+
+  protected set(patch: Partial<PlayerSnapshot>): void {
+    this.snap = { ...this.snap, ...patch };
+    for (const l of this.listeners) l(this.snap);
+  }
+
+  protected currentPos(): number {
+    if (this.snap.status !== 'playing') return this.anchorPos;
+    return this.anchorPos + (performance.now() - this.anchorAt);
+  }
+
+  protected markPlaying(positionMs: number): void {
+    this.anchorPos = positionMs;
+    this.anchorAt = performance.now();
+    this.set({ status: 'playing', positionMs });
+    this.startTimer();
+  }
+
+  protected markPaused(positionMs: number, status: PlayerStatus = 'paused'): void {
+    this.anchorPos = positionMs;
+    this.stopTimer();
+    this.set({ status, positionMs });
+  }
+
+  private startTimer(): void {
+    if (this.timer !== null) return;
+    this.timer = window.setInterval(() => {
+      const pos = this.currentPos();
+      if (pos >= this.snap.limitMs && !this.stopping) {
+        this.stopping = true;
+        this.markPaused(this.snap.limitMs, 'ended');
+        this.doPause()
+          .catch(() => undefined)
+          .finally(() => {
+            this.stopping = false;
+          });
+        return;
+      }
+      this.set({ positionMs: Math.min(pos, this.snap.limitMs) });
+    }, 100);
+  }
+
+  private stopTimer(): void {
+    if (this.timer !== null) window.clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  async play(uri: string, limitMs: number): Promise<void> {
+    this.stopTimer();
+    this.anchorPos = 0;
+    this.set({ status: 'loading', positionMs: 0, limitMs, error: undefined });
+    try {
+      await this.doPlay(uri);
+    } catch (e) {
+      this.set({ status: 'error', error: friendly(e) });
+    }
+  }
+
+  async pause(): Promise<void> {
+    this.markPaused(this.currentPos());
+    await this.doPause().catch((e) => this.set({ error: friendly(e) }));
+  }
+
+  async resume(): Promise<void> {
+    if (this.snap.status === 'ended' && this.currentPos() >= this.snap.limitMs) return;
+    const pos = this.currentPos();
+    try {
+      await this.doResume();
+      this.markPlaying(pos);
+    } catch (e) {
+      this.set({ status: 'error', error: friendly(e) });
+    }
+  }
+
+  async restart(): Promise<void> {
+    try {
+      await this.doSeekStart();
+      this.markPlaying(0);
+    } catch (e) {
+      this.set({ status: 'error', error: friendly(e) });
+    }
+  }
+
+  async extend(ms: number): Promise<void> {
+    const pos = this.currentPos();
+    this.set({ limitMs: this.snap.limitMs + ms });
+    if (this.snap.status === 'ended' || this.snap.status === 'paused') {
+      try {
+        await this.doResume();
+        this.markPlaying(pos);
+      } catch (e) {
+        this.set({ status: 'error', error: friendly(e) });
+      }
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.markPaused(this.currentPos(), 'idle');
+    await this.doPause().catch(() => undefined);
+  }
+}
+
+function friendly(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/NO_ACTIVE_DEVICE|Device not found/i.test(msg)) return 'Das Abspielgerät ist nicht mehr erreichbar.';
+  if (/PREMIUM_REQUIRED/i.test(msg)) return 'Zum Abspielen brauchst du Spotify Premium.';
+  return msg || 'Abspielen hat nicht geklappt.';
+}
+
+/* ---------- Im Browser: Spotify Web Playback SDK ---------- */
+
+type SdkState = { paused: boolean; position: number; timestamp: number; track_window: { current_track: { uri: string } } };
+type SdkPlayer = {
+  connect(): Promise<boolean>;
+  disconnect(): void;
+  addListener(ev: string, cb: (arg: never) => void): boolean;
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  seek(ms: number): Promise<void>;
+  activateElement(): Promise<void>;
+};
+declare global {
+  interface Window {
+    onSpotifyWebPlaybackSDKReady?: () => void;
+    Spotify?: { Player: new (opts: { name: string; getOAuthToken: (cb: (t: string) => void) => void; volume?: number }) => SdkPlayer };
+  }
+}
+
+let sdkLoading: Promise<void> | null = null;
+function loadSdk(): Promise<void> {
+  if (window.Spotify) return Promise.resolve();
+  sdkLoading ??= new Promise((resolve, reject) => {
+    window.onSpotifyWebPlaybackSDKReady = () => resolve();
+    const s = document.createElement('script');
+    s.src = 'https://sdk.scdn.co/spotify-player.js';
+    s.async = true;
+    s.onerror = () => reject(new Error('Der Spotify-Player ließ sich nicht laden.'));
+    document.head.appendChild(s);
+  });
+  return sdkLoading;
+}
+
+function hideSpoilers(): void {
+  // Sperrbildschirm und Benachrichtigung sollen den Songtitel nicht verraten
+  if ('mediaSession' in navigator && 'MediaMetadata' in window) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: 'Intro läuft', artist: PLAYER_NAME });
+    } catch {
+      /* egal */
+    }
+  }
+}
+
+export class BrowserPlayer extends IntroPlayer {
+  readonly kind = 'browser' as const;
+  readonly label = 'dieser Browser';
+  private player: SdkPlayer | null = null;
+  private deviceId: string | null = null;
+  private pendingUri: string | null = null;
+
+  /** Verbindet den Player. Wirft, wenn der Browser nicht mitspielt. */
+  static async create(timeoutMs = 12_000): Promise<BrowserPlayer> {
+    await loadSdk();
+    const p = new BrowserPlayer();
+    try {
+      await p.connect(timeoutMs);
+    } catch (e) {
+      p.dispose();
+      throw e;
+    }
+    return p;
+  }
+
+  private connect(timeoutMs: number): Promise<void> {
+    const Spotify = window.Spotify;
+    if (!Spotify) return Promise.reject(new Error('Der Spotify-Player ist nicht verfügbar.'));
+    const player = new Spotify.Player({
+      name: PLAYER_NAME,
+      volume: 0.9,
+      getOAuthToken: (cb) => {
+        getAccessToken().then(cb, () => undefined);
+      },
+    });
+    this.player = player;
+    return new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('Der Browser-Player wurde nicht rechtzeitig bereit.')), timeoutMs);
+      const fail = (msg: string) => (e: { message?: string }) => {
+        window.clearTimeout(timer);
+        this.set({ status: 'error', error: msg });
+        reject(new Error(e?.message ? `${msg} (${e.message})` : msg));
+      };
+      player.addListener('ready', ((e: { device_id: string }) => {
+        window.clearTimeout(timer);
+        this.deviceId = e.device_id;
+        resolve();
+      }) as (arg: never) => void);
+      player.addListener('initialization_error', fail('Dieser Browser kann Spotify nicht abspielen.') as (arg: never) => void);
+      player.addListener('authentication_error', fail('Die Spotify-Anmeldung wurde abgelehnt.') as (arg: never) => void);
+      player.addListener('account_error', fail('Zum Abspielen brauchst du Spotify Premium.') as (arg: never) => void);
+      player.addListener('playback_error', ((e: { message?: string }) => {
+        this.set({ status: 'error', error: e?.message || 'Abspielen hat nicht geklappt.' });
+      }) as (arg: never) => void);
+      player.addListener('autoplay_failed', (() => {
+        this.markPaused(0, 'idle');
+      }) as (arg: never) => void);
+      player.addListener('not_ready', (() => {
+        this.deviceId = null;
+      }) as (arg: never) => void);
+      player.addListener('player_state_changed', ((s: SdkState | null) => this.onState(s)) as (arg: never) => void);
+      player.connect().then((ok) => {
+        if (!ok) fail('Der Spotify-Player konnte sich nicht verbinden.')({});
+      });
+    });
+  }
+
+  private onState(s: SdkState | null): void {
+    hideSpoilers();
+    if (!s) return;
+    const uri = s.track_window?.current_track?.uri;
+    if (this.pendingUri && uri === this.pendingUri && !s.paused) {
+      this.pendingUri = null;
+      this.markPlaying(s.position);
+      return;
+    }
+    if (this.snap.status === 'playing' && !s.paused) {
+      // Mit der echten Position nachjustieren
+      this.anchorPos = s.position + (Date.now() - s.timestamp);
+      this.anchorAt = performance.now();
+    }
+  }
+
+  activate(): void {
+    this.player?.activateElement().catch(() => undefined);
+  }
+
+  protected async doPlay(uri: string): Promise<void> {
+    if (!this.deviceId) throw new Error('Der Browser-Player ist nicht verbunden. Lade die Seite neu.');
+    this.pendingUri = uri;
+    await playOn(this.deviceId, uri, 0);
+    // Kommt kein Abspiel-Signal (z. B. Autoplay blockiert), Play-Knopf wieder anbieten
+    window.setTimeout(() => {
+      if (this.snap.status === 'loading' && this.pendingUri === uri) this.markPaused(0, 'idle');
+    }, 6000);
+  }
+  protected async doPause(): Promise<void> {
+    await this.player?.pause();
+  }
+  protected async doResume(): Promise<void> {
+    await this.player?.resume();
+  }
+  protected async doSeekStart(): Promise<void> {
+    await this.player?.seek(0);
+    await this.player?.resume();
+  }
+  dispose(): void {
+    super.dispose();
+    this.player?.disconnect();
+  }
+}
+
+/* ---------- Fernsteuerung: Spotify-App auf einem Gerät ---------- */
+
+export class ConnectPlayer extends IntroPlayer {
+  readonly kind = 'connect' as const;
+  readonly label: string;
+  private deviceId: string;
+
+  constructor(deviceId: string, name: string) {
+    super();
+    this.deviceId = deviceId;
+    this.label = name;
+  }
+
+  protected async doPlay(uri: string): Promise<void> {
+    await playOn(this.deviceId, uri, 0);
+    this.markPlaying(0);
+  }
+  protected async doPause(): Promise<void> {
+    await pauseOn(this.deviceId);
+  }
+  protected async doResume(): Promise<void> {
+    await resumeOn(this.deviceId);
+  }
+  protected async doSeekStart(): Promise<void> {
+    await seekOn(this.deviceId, 0);
+    await resumeOn(this.deviceId);
+  }
+}
+
+/* ---------- Demo ohne Spotify ---------- */
+
+export class DemoPlayer extends IntroPlayer {
+  readonly kind = 'demo' as const;
+  readonly label = 'Demo ohne Ton';
+  protected async doPlay(): Promise<void> {
+    await new Promise((r) => setTimeout(r, 300));
+    this.markPlaying(0);
+  }
+  protected async doPause(): Promise<void> {}
+  protected async doResume(): Promise<void> {}
+  protected async doSeekStart(): Promise<void> {}
+}
