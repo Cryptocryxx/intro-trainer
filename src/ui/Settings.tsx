@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { IconBack } from './icons';
 
 type Props = {
-  introSeconds: number;
+  speechLang: 'de-DE' | 'en-US';
   playerLabel: string;
   demo: boolean;
-  onIntro: (s: number) => void;
+  onSpeechLang: (l: 'de-DE' | 'en-US') => void;
   onPickDevice: () => void;
   onImport: () => void;
   onReset: () => void;
@@ -25,14 +25,20 @@ export function Settings(p: Props) {
       </div>
 
       <section className="stack" style={{ gap: 10 }}>
-        <h2 className="label" id="intro-len">Intro-Länge</h2>
-        <div className="choice" role="group" aria-labelledby="intro-len">
-          {[5, 10, 15, 20, 30].map((s) => (
-            <button key={s} aria-pressed={p.introSeconds === s} onClick={() => p.onIntro(s)}>
-              {s} Sek.
+        <h2 className="label" id="speech-lang">Spracheingabe versteht</h2>
+        <div className="choice" role="group" aria-labelledby="speech-lang">
+          {(
+            [
+              ['de-DE', 'Deutsch'],
+              ['en-US', 'Englisch'],
+            ] as const
+          ).map(([v, label]) => (
+            <button key={v} aria-pressed={p.speechLang === v} onClick={() => p.onSpeechLang(v)}>
+              {label}
             </button>
           ))}
         </div>
+        <p className="muted small">Bei vielen englischen Titeln trifft „Englisch“ oft besser. Die Jahreszahl sagst du dann auf Englisch („nineteen eighty-two“).</p>
       </section>
 
       <section className="stack" style={{ gap: 10 }}>

@@ -29,6 +29,9 @@ export const IconMinus = ({ size = 20 }: P) => (
 export const IconPlus = ({ size = 20 }: P) => (
   <svg {...base(size)} strokeWidth={2.4}><path d="M5 12h14M12 5v14" /></svg>
 );
+export const IconMic = ({ size = 30 }: P) => (
+  <svg {...base(size)}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+);
 export const IconPause = () => (
   <span aria-hidden="true" style={{ display: 'flex', gap: 8 }}>
     <span style={{ width: 8, height: 28, borderRadius: 2, background: 'currentColor' }} />

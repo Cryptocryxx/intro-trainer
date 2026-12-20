@@ -1,5 +1,6 @@
 import type { Card, RoundResult } from '../types';
 import { MAX_POINTS_PER_CARD } from '../lib/game';
+import { averageMs, formatSeconds } from '../lib/text';
 
 type Props = {
   results: RoundResult[];
@@ -15,6 +16,9 @@ export function Summary({ results, cardsById, onNext, onHome }: Props) {
   const titel = results.filter((r) => r.titel).length;
   const interpret = results.filter((r) => r.interpret).length;
   const again = results.filter((r) => r.again).length;
+  const avg = averageMs(results.map((r) => r.ms));
+  const timed = results.filter((r) => r.ms !== null && r.ms > 0);
+  const fastest = timed.length ? timed.reduce((a, b) => ((a.ms as number) <= (b.ms as number) ? a : b)) : null;
 
   return (
     <main className="screen">
@@ -28,25 +32,34 @@ export function Summary({ results, cardsById, onNext, onHome }: Props) {
         <span className="muted" style={{ fontSize: 17, fontWeight: 500 }}>von {n * MAX_POINTS_PER_CARD} Punkten</span>
       </div>
 
-      <dl className="panel" style={{ margin: '16px 0 0', display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+      <dl className="panel" style={{ margin: '16px 0 0', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px 8px' }}>
         {[
-          ['Jahr ±2', yearHits],
-          ['Titel', titel],
-          ['Interpret', interpret],
+          ['Jahr ±2', `${yearHits}/${n}`],
+          ['Titel', `${titel}/${n}`],
+          ['Interpret', `${interpret}/${n}`],
+          ['Zeit im Schnitt', avg !== null ? formatSeconds(avg) : '–'],
         ].map(([label, v]) => (
           <div key={label} className="stack" style={{ flexDirection: 'column-reverse', gap: 2 }}>
             <dt className="muted" style={{ fontSize: 13 }}>{label}</dt>
-            <dd className="wide" style={{ margin: 0, fontSize: 22 }}>{v}/{n}</dd>
+            <dd className="wide" style={{ margin: 0, fontSize: 22 }}>{v}</dd>
           </div>
         ))}
       </dl>
+      {fastest ? (
+        <p className="muted small" style={{ marginTop: 10 }}>
+          Am schnellsten: {cardsById.get(fastest.cardId)?.title ?? 'Unbekannt'} nach {formatSeconds(fastest.ms as number)}
+        </p>
+      ) : null}
 
       <ol className="song-list" style={{ marginTop: 14 }}>
         {results.map((r) => {
           const c = cardsById.get(r.cardId);
           return (
             <li key={r.cardId}>
-              <span className="wide num" style={{ fontSize: 17 }}>{r.year}</span>
+              <span className="stack">
+                <span className="wide num" style={{ fontSize: 17 }}>{r.year}</span>
+                <span className="muted" style={{ fontSize: 12 }}>Tipp {r.guess}</span>
+              </span>
               <span className="stack" style={{ minWidth: 0 }}>
                 <span className="ellipsis" style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.25 }}>{c?.title ?? 'Unbekannt'}</span>
                 <span className="ellipsis muted" style={{ fontSize: 13, lineHeight: 1.25 }}>{c?.artist}</span>
@@ -56,7 +69,7 @@ export function Summary({ results, cardsById, onNext, onHome }: Props) {
                   {r.again ? <span className="tag">öfter</span> : null}
                   <span style={{ fontSize: 15, fontWeight: 800 }}>+{r.points}</span>
                 </span>
-                <span className="muted" style={{ fontSize: 13 }}>Tipp {r.guess}</span>
+                <span className="muted num" style={{ fontSize: 13 }}>{r.ms !== null ? formatSeconds(r.ms) : '–'}</span>
               </span>
             </li>
           );

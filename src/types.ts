@@ -36,6 +36,8 @@ export type Attempt = {
   interpret: boolean;
   points: number;
   ts: number;
+  /** Zeit vom Songstart bis „Aufdecken“ in ms, falls gemessen */
+  ms?: number;
 };
 
 export type Answer = {
@@ -52,8 +54,9 @@ export type RoundResult = {
   again: boolean;
   titel: boolean;
   interpret: boolean;
+  ms: number | null;
 };
 
-export type LastRound = { points: number; max: number; ts: number };
+export type LastRound = { points: number; max: number; ts: number; avgMs?: number | null };
 
-export type Settings = { introSeconds: number };
+export type Settings = { speechLang?: 'de-DE' | 'en-US' };

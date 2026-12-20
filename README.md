@@ -50,6 +50,13 @@ Das Spotify Web Playback SDK läuft offiziell auch in Handy-Browsern, macht aber
 
 **Einstellungen › Abspielen über › Gerät wählen** und z. B. die Spotify-App auf dem Handy nehmen. Die App muss offen sein und kurz etwas abgespielt haben, damit sie in der Liste auftaucht. Achtung: Die Spotify-App zeigt den laufenden Song an.
 
+## Spielen
+
+- Der Song startet bei 0:00 und läuft, bis du pausierst oder aufdeckst. Kein Zeitlimit.
+- **Jahr:** auf der Skala einstellen (wischen oder +/−).
+- **Spracheingabe:** aufs Mikro tippen und z. B. „Africa von Toto, 1982“ sagen. Die App pausiert dabei die Musik, damit das Mikro den Song nicht mithört, stellt das Jahr ein und setzt Titel und Interpret auf Ja oder Nein. Liegt sie falsch, tippst du beim Aufdecken um. Geht in Chrome, Edge und Safari (iPhone: Siri muss an sein), nicht in Firefox. Bei englischen Titeln hilft oft Einstellungen › Spracheingabe versteht › Englisch.
+- **Antwortzeit:** gemessen ab dem Moment, in dem der Song wirklich läuft, bis „Aufdecken“ oder bis zum Tippen aufs Mikro. Steht beim Aufdecken, am Rundenende (Schnitt und schnellster Song) und auf der Startseite.
+
 ## Regeln
 
 - **Punkte pro Song:** Jahr genau 3, bis 2 Jahre daneben 2, bis 5 daneben 1. Titel gewusst 1, Interpret gewusst 1. Maximal 5.

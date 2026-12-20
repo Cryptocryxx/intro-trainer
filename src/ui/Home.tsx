@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Deck, LastRound } from '../types';
 import type { DecadeStat } from '../lib/game';
-import { decadeLabel } from '../lib/text';
+import { decadeLabel, formatSeconds } from '../lib/text';
 import { IconSettings, Vinyl } from './icons';
 
 type Props = {
@@ -10,6 +10,7 @@ type Props = {
   stats: DecadeStat[];
   due: number;
   lastRound: LastRound | null;
+  avgMs: number | null;
   weakest: number | null;
   yearCheck: { done: number; total: number } | null;
   playerNote: ReactNode;
@@ -130,6 +131,18 @@ export function Home(p: Props) {
           <dt className="muted small">{p.lastRound ? `letzte Runde, ${ago(p.lastRound.ts)}` : 'letzte Runde'}</dt>
           <dd className="wide" style={{ margin: 0, fontSize: 22 }}>{p.lastRound ? `${p.lastRound.points} von ${p.lastRound.max}` : 'noch keine'}</dd>
         </div>
+        {p.avgMs !== null ? (
+          <div className="stack" style={{ flexDirection: 'column-reverse', gap: 2 }}>
+            <dt className="muted small">aufgedeckt im Schnitt nach</dt>
+            <dd className="wide" style={{ margin: 0, fontSize: 22 }}>{formatSeconds(p.avgMs)}</dd>
+          </div>
+        ) : null}
+        {p.lastRound?.avgMs ? (
+          <div className="stack" style={{ flexDirection: 'column-reverse', gap: 2 }}>
+            <dt className="muted small">in der letzten Runde</dt>
+            <dd className="wide" style={{ margin: 0, fontSize: 22 }}>{formatSeconds(p.lastRound.avgMs)}</dd>
+          </div>
+        ) : null}
       </dl>
 
       {p.yearCheck && p.yearCheck.done < p.yearCheck.total ? (

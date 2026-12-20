@@ -1,20 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Card, RoundResult } from '../types';
 import type { IntroPlayer, PlayerSnapshot } from '../spotify/player';
 import { cardPoints, isCorrect, yearPoints } from '../lib/game';
+import { formatSeconds } from '../lib/text';
+import { gradeSpoken } from '../lib/answer';
+import { listenOnce, speechSupported } from '../lib/speech';
+import type { Listening } from '../lib/speech';
 import { YearDial } from './YearDial';
 import { YearSheet } from './YearSheet';
-import { IconClose, IconPause, IconPlay, IconRestart, Vinyl } from './icons';
+import { IconClose, IconMic, IconPause, IconPlay, IconRestart, Vinyl } from './icons';
 
 type Props = {
   cards: Card[];
   yearOf: (c: Card) => number;
   player: IntroPlayer;
-  introSeconds: number;
   defaultYear: number;
   scoreBefore: number;
   onCorrectYear: (cardId: string, year: number) => void;
   onPickDevice: () => void;
+  speechLang: string;
   onFinish: (results: RoundResult[]) => void;
   onQuit: (results: RoundResult[]) => void;
 };
@@ -38,10 +42,18 @@ export function Round(p: Props) {
   const [interpret, setInterpret] = useState<boolean | null>(null);
   const [results, setResults] = useState<RoundResult[]>([]);
   const [editYear, setEditYear] = useState(false);
+  const [answerMs, setAnswerMs] = useState<number | null>(null);
+  const startedAt = useRef<number | null>(null);
+  const [listening, setListening] = useState<Listening | null>(null);
+  const [interim, setInterim] = useState('');
+  const [speechError, setSpeechError] = useState<string | null>(null);
+  const [heard, setHeard] = useState<string | null>(null);
+  const canSpeak = speechSupported();
   const snap = usePlayer(p.player);
   const card = p.cards[index];
   const n = p.cards.length;
-  const limit = p.introSeconds * 1000;
+  // Kein Zeitlimit: der Song läuft, bis du pausierst oder aufdeckst
+  const limit = Number.POSITIVE_INFINITY;
 
   // Neuer Song: Intro von vorn starten
   useEffect(() => {
@@ -50,6 +62,47 @@ export function Round(p: Props) {
   }, [index]);
 
   useEffect(() => () => void p.player.stop(), [p.player]);
+
+  // Antwortzeit: ab dem Moment, in dem der Song wirklich läuft
+  useEffect(() => {
+    if (phase === 'play' && snap.status === 'playing' && startedAt.current === null) startedAt.current = performance.now();
+  }, [snap.status, phase]);
+
+  const reveal = () => {
+    setAnswerMs(startedAt.current === null ? null : performance.now() - startedAt.current);
+    setPhase('reveal');
+  };
+
+  /** Mikro: Zeit beim Antippen stoppen, Musik pausieren (sonst hört das Mikro den Song mit), zuhören, bewerten. */
+  const speak = () => {
+    if (listening) {
+      listening.stop();
+      return;
+    }
+    const tapped = startedAt.current === null ? null : performance.now() - startedAt.current;
+    if (snap.status === 'playing') p.player.pause();
+    setSpeechError(null);
+    setInterim('');
+    const l = listenOnce(p.speechLang, setInterim);
+    setListening(l);
+    l.result
+      .then((alts) => {
+        const c = p.cards[index];
+        const artists = [c.primaryArtist, ...c.artist.split(', ')];
+        const g = gradeSpoken(alts, c.title, artists);
+        if (g.year !== null) setGuess(g.year);
+        setTitel(g.titel);
+        setInterpret(g.interpret);
+        setHeard(g.heard);
+        setAnswerMs(tapped);
+        setPhase('reveal');
+      })
+      .catch((e: Error) => setSpeechError(e.message))
+      .finally(() => {
+        setListening(null);
+        setInterim('');
+      });
+  };
 
   if (!card) return null;
   const year = p.yearOf(card);
@@ -79,6 +132,7 @@ export function Round(p: Props) {
       again: !isCorrect(diff, !!titel, !!interpret),
       titel: !!titel,
       interpret: !!interpret,
+      ms: answerMs,
     };
     const all = [...results, r];
     setResults(all);
@@ -92,6 +146,10 @@ export function Round(p: Props) {
     setGuess(p.defaultYear);
     setTitel(null);
     setInterpret(null);
+    setAnswerMs(null);
+    setHeard(null);
+    setSpeechError(null);
+    startedAt.current = null;
   };
 
   const segments = (
@@ -115,10 +173,11 @@ export function Round(p: Props) {
   );
 
   if (phase === 'play') {
-    const progress = Math.min(1, snap.positionMs / Math.max(1, snap.limitMs));
+    // Der Ring läuft wie ein Sekundenzeiger einmal pro Minute herum
+    const progress = (snap.positionMs % 60_000) / 60_000;
     const C = 653.45;
     const playing = snap.status === 'playing';
-    const discLabel = playing ? 'Intro pausieren' : snap.status === 'ended' ? 'Intro noch mal hören' : 'Intro abspielen';
+    const discLabel = playing ? 'Song pausieren' : snap.status === 'paused' ? 'Weiterspielen' : 'Song abspielen';
     return (
       <main className="screen">
         {top}
@@ -143,10 +202,9 @@ export function Round(p: Props) {
           <button className="btn-outline" onClick={fromStart}>
             <IconRestart /> Von vorn
           </button>
-          <span className="num" style={{ fontSize: 17, fontWeight: 700 }}>
-            {fmt(snap.positionMs)} / {fmt(snap.limitMs)}
+          <span className="num wide" style={{ fontSize: 22 }} aria-label={`Läuft seit ${fmt(snap.positionMs)}`}>
+            {fmt(snap.positionMs)}
           </span>
-          <button className="btn-outline" onClick={() => { p.player.activate(); p.player.extend(10_000); }}>+10 Sek.</button>
         </div>
         {snap.status === 'error' ? (
           <div role="alert" className="banner" style={{ marginTop: 12 }}>
@@ -168,11 +226,32 @@ export function Round(p: Props) {
         <div style={{ marginTop: 24 }}>
           <YearDial value={guess} onChange={setGuess} label="Wann kam der Song raus?" />
         </div>
-        <p className="muted small center" style={{ marginTop: 14 }}>
-          Titel und Interpret denkst du dir. Beim Aufdecken bewertest du dich selbst.
-        </p>
-        <div className="push" style={{ paddingTop: 16 }}>
-          <button className="cta" onClick={() => setPhase('reveal')}>Aufdecken</button>
+        {listening ? (
+          <div role="status" aria-live="polite" className="banner" style={{ marginTop: 14 }}>
+            <strong>Ich höre zu …</strong>
+            <span>{interim ? `„${interim}“` : 'Sag Titel, Interpret und Jahr, z. B. „Africa von Toto, 1982“.'}</span>
+          </div>
+        ) : speechError ? (
+          <p role="alert" className="small center" style={{ marginTop: 14, fontWeight: 600 }}>{speechError}</p>
+        ) : (
+          <p className="muted small center" style={{ marginTop: 14 }}>
+            {canSpeak
+              ? 'Tipp aufs Mikro und sag Titel, Interpret und Jahr. Oder Jahr einstellen und selbst aufdecken.'
+              : 'Titel und Interpret denkst du dir. Beim Aufdecken bewertest du dich selbst.'}
+          </p>
+        )}
+        <div className="push row" style={{ paddingTop: 16, gap: 12, alignItems: 'stretch' }}>
+          {canSpeak ? (
+            <button
+              className={`mic${listening ? ' on' : ''}`}
+              aria-label={listening ? 'Zuhören beenden' : 'Antwort sprechen'}
+              aria-pressed={!!listening}
+              onClick={speak}
+            >
+              <IconMic />
+            </button>
+          ) : null}
+          <button className="cta" style={{ flex: 1 }} onClick={reveal} disabled={!!listening}>Aufdecken</button>
         </div>
       </main>
     );
@@ -225,6 +304,11 @@ export function Round(p: Props) {
           </span>
           <span className={`pill${yp === 0 ? ' zero' : ''}`}>Jahr +{yp}</span>
         </div>
+        {answerMs !== null ? (
+          <p style={{ fontSize: 15, color: 'var(--tinte-2)' }}>
+            Aufgedeckt nach <strong style={{ color: 'var(--tinte)', fontWeight: 800 }}>{formatSeconds(answerMs)}</strong>
+          </p>
+        ) : null}
       </article>
 
       <div className="stack" style={{ gap: 12, marginTop: 24 }}>
@@ -242,6 +326,11 @@ export function Round(p: Props) {
             </div>
           </div>
         ))}
+        {heard !== null ? (
+          <p className="small">
+            Gehört: <strong>„{heard}“</strong>. Ja/Nein hat die App danach gesetzt, tipp um, wenn sie falsch liegt.
+          </p>
+        ) : null}
         <p className="muted small">
           {answered
             ? `Diese Karte: ${pts} von 5 Punkten.${isCorrect(diff, !!titel, !!interpret) ? '' : ' Der Song kommt öfter dran.'}`
@@ -251,7 +340,11 @@ export function Round(p: Props) {
 
       <div className="push stack" style={{ gap: 4, paddingTop: 12 }}>
         <div className="row" style={{ justifyContent: 'center', gap: 4, flexWrap: 'wrap' }}>
-          <button className="link-btn" onClick={() => { p.player.activate(); p.player.extend(15_000); }}>Weiterhören</button>
+          {snap.status === 'playing' ? (
+            <button className="link-btn" onClick={() => p.player.pause()}>Musik pausieren</button>
+          ) : snap.status === 'paused' ? (
+            <button className="link-btn" onClick={() => { p.player.activate(); p.player.resume(); }}>Weiterhören</button>
+          ) : null}
           <button className="link-btn" onClick={() => setEditYear(true)}>Jahr falsch? Korrigieren</button>
         </div>
         <button className="cta" onClick={next} disabled={!answered}>

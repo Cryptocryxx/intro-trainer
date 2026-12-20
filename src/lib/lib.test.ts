@@ -115,3 +115,35 @@ describe('MusicBrainz', () => {
     expect(pickEarliestYear([], 'X', 'Y')).toBeNull();
   });
 });
+
+import { gradeSpoken, matchScore, parseSpokenYear } from './answer';
+import { formatSeconds } from './text';
+
+describe('Spracheingabe', () => {
+  it('Jahr erkennen', () => {
+    expect(parseSpokenYear('Africa von Toto 1982')).toBe(1982);
+    expect(parseSpokenYear('Wonderwall Oasis 19 95')).toBe(1995);
+    expect(parseSpokenYear('Flowers Miley Cyrus 23')).toBe(2023);
+    expect(parseSpokenYear('Respect Aretha 67')).toBe(1967);
+    expect(parseSpokenYear('keine Ahnung')).toBeNull();
+  });
+  it('Titel und Interpret ungefähr erkennen', () => {
+    expect(matchScore('smells like teen spirit von nirvana', 'Smells Like Teen Spirit')).toBe(1);
+    expect(matchScore('smells like tin spirit', 'Smells Like Teen Spirit')).toBeGreaterThanOrEqual(0.6);
+    expect(matchScore('acdc highway to hell', 'AC/DC')).toBe(1);
+    expect(matchScore('die beatles', 'The Beatles')).toBe(1);
+    expect(matchScore('wonderwall', 'Smells Like Teen Spirit')).toBe(0);
+  });
+  it('bewertet eine Antwort', () => {
+    const g = gradeSpoken(['dancing queen von abba 1976'], 'Dancing Queen', ['ABBA']);
+    expect(g).toEqual({ year: 1976, titel: true, interpret: true, heard: 'dancing queen von abba 1976' });
+    const h = gradeSpoken(['africa 1984'], 'Africa', ['Toto']);
+    expect(h.titel).toBe(true);
+    expect(h.interpret).toBe(false);
+  });
+  it('Zeit formatieren', () => {
+    expect(formatSeconds(4200)).toBe('4,2 Sek.');
+    expect(formatSeconds(23400)).toBe('23 Sek.');
+    expect(formatSeconds(75000)).toBe('1:15 Min.');
+  });
+});

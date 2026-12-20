@@ -46,3 +46,18 @@ export function decadeOf(year: number): number {
 export function decadeLabel(decade: number): string {
   return `${String(decade).slice(2)}er`;
 }
+
+/** 4200 → "4,2 Sek.", 23400 → "23 Sek.", 75000 → "1:15 Min." */
+export function formatSeconds(ms: number): string {
+  const sec = ms / 1000;
+  if (sec >= 60) {
+    const s = Math.round(sec);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} Min.`;
+  }
+  return sec < 10 ? `${sec.toFixed(1).replace('.', ',')} Sek.` : `${Math.round(sec)} Sek.`;
+}
+
+export function averageMs(values: (number | null | undefined)[]): number | null {
+  const v = values.filter((x): x is number => typeof x === 'number' && x > 0);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}

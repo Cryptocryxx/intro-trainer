@@ -3,7 +3,7 @@ import { isDemo, leaveDemo, ROUND_SIZE } from './config';
 import type { Attempt, Card, CardProgress, Deck, LastRound, RoundResult, Settings as SettingsT, YearCheck } from './types';
 import { load, remove, save } from './lib/storage';
 import { boxCounts, decadeStats, dueCount, median, nextProgress, pickRound, weakestDecade } from './lib/game';
-import { parsePlaylistId } from './lib/text';
+import { averageMs, parsePlaylistId } from './lib/text';
 import { findOriginalYear } from './lib/musicbrainz';
 import { AuthRequired, handleRedirect, isLoggedIn, login, logout } from './spotify/auth';
 import { ApiError, loadDeck } from './spotify/api';
@@ -48,7 +48,7 @@ export default function App() {
   const [history, setHistory] = useStored<Attempt[]>('history', []);
   const [overrides, setOverrides] = useStored<Record<string, number>>('overrides', {});
   const [mb, setMb] = useStored<Record<string, YearCheck>>('mb', {});
-  const [settings, setSettings] = useStored<SettingsT>('settings', { introSeconds: 10 });
+  const [settings, setSettings] = useStored<SettingsT>('settings', { speechLang: 'de-DE' });
   const [savedDevice, setSavedDevice] = useStored<SavedDevice>('device', null);
   const [lastRound, setLastRound] = useStored<LastRound | null>('lastRound', null);
 
@@ -230,10 +230,19 @@ export default function App() {
     setHistory((prev) =>
       [
         ...prev,
-        ...rs.map((r) => ({ cardId: r.cardId, year: r.year, guess: r.guess, titel: r.titel, interpret: r.interpret, points: r.points, ts: now })),
+        ...rs.map((r) => ({
+          cardId: r.cardId,
+          year: r.year,
+          guess: r.guess,
+          titel: r.titel,
+          interpret: r.interpret,
+          points: r.points,
+          ts: now,
+          ...(r.ms !== null ? { ms: Math.round(r.ms) } : {}),
+        })),
       ].slice(-3000),
     );
-    setLastRound({ points: rs.reduce((a, r) => a + r.points, 0), max: rs.length * 5, ts: now });
+    setLastRound({ points: rs.reduce((a, r) => a + r.points, 0), max: rs.length * 5, ts: now, avgMs: averageMs(rs.map((r) => r.ms)) });
   };
 
   /* ---------- Import ---------- */
@@ -338,10 +347,10 @@ export default function App() {
   if (screen === 'settings') {
     return (
       <Settings
-        introSeconds={settings.introSeconds}
+        speechLang={settings.speechLang ?? 'de-DE'}
         playerLabel={player ? player.label : connecting ? 'verbindet …' : 'dieser Browser (startet mit der ersten Runde)'}
         demo={demo}
-        onIntro={(s) => setSettings({ ...settings, introSeconds: s })}
+        onSpeechLang={(l) => setSettings({ ...settings, speechLang: l })}
         onPickDevice={() => {
           setReturnTo('settings');
           setScreen('devices');
@@ -367,7 +376,7 @@ export default function App() {
         cards={roundCards}
         yearOf={yearOf}
         player={player}
-        introSeconds={settings.introSeconds}
+        speechLang={settings.speechLang ?? 'de-DE'}
         defaultYear={defaultYear}
         scoreBefore={0}
         onCorrectYear={setYear}
@@ -412,6 +421,7 @@ export default function App() {
       stats={stats}
       due={dueCount(cards, progress, Date.now())}
       lastRound={lastRound}
+      avgMs={averageMs(history.filter((a) => a.ms).slice(-50).map((a) => a.ms))}
       weakest={weakest}
       yearCheck={yearCheck}
       playerNote={playerNote}

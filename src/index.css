@@ -163,7 +163,7 @@ h1, h2, p { margin: 0; }
 /* Listen */
 .song-list { list-style: none; margin: 0; padding: 0; }
 .song-list li {
-  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; column-gap: 10px;
+  display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; align-items: center; column-gap: 10px;
   min-height: 46px; padding: 4px 0; border-bottom: 1px solid #3f4ae0;
 }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -188,3 +188,12 @@ h1, h2, p { margin: 0; }
   animation: spin 0.9s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+
+/* Mikro */
+.mic {
+  width: 72px; min-height: 72px; flex: none; border-radius: 18px; border: 0; background: var(--papier); color: var(--tinte);
+  display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 6px 0 var(--nacht);
+}
+.mic.on { background: var(--minze); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(0.94); } }
+@media (prefers-reduced-motion: reduce) { .mic.on { animation: none; } }
